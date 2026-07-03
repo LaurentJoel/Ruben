@@ -1,102 +1,72 @@
-export type TrancheAge = '0-17' | '18-24' | '25-34' | '35-44' | '45-54' | '55+'
-export type Sexe = 'masculin' | 'feminin'
 export type Severite = 'critique' | 'eleve' | 'modere' | 'faible'
+export type Intent = 'diagnostic' | 'medicament' | 'etablissement' | 'service'
+export type Availability = 'disponible' | 'stock_faible' | 'indisponible'
 
-export interface ClarificationQuestion {
+export interface User {
   id: string
-  texte: string
-  type: 'radio' | 'checkbox'
-  options: string[]
+  prenom: string
+  age: number
+  arrondissement: string
+  langue_reponse_preferee: string | null
 }
 
-export interface DiagnosticStartRequest {
-  prompt: string
-  tranche_age: TrancheAge
-  sexe: Sexe
-  latitude: number
-  longitude: number
-}
-
-export interface DiagnosticStartResponse {
-  session_id: string
-  questions: ClarificationQuestion[]
-}
-
-export interface DiagnosticAnswerRequest {
-  session_id: string
-  reponses: Record<string, string | string[]>
-}
-
-export interface EtablissementResult {
+export interface DiscussionSummary {
   id: string
-  nom: string
-  distance_km: number
-  adresse: string
-  telephone: string | null
-  score: number
+  titre: string | null
+  statut: 'active' | 'archivee'
+  apercu?: string | null
+  created_at: string
 }
 
-export interface DiagnosticAnswerResponse {
-  diagnostic: string
-  specialite: string
-  severite: Severite
-  explication: string
-  medicaments: string[]
-  etablissements: EtablissementResult[]
-}
-
-export interface LoginResponse {
-  access_token: string
-  token_type: string
-  must_change_password: boolean
-}
-
-export interface ServiceDetail {
-  id: string
-  nom: string
-  disponible: boolean
-}
-
-export interface WeeklyCount {
-  semaine: string
-  count: number
-}
-
-export interface EtablissementDetail {
+export interface EtablissementItem {
   id: string
   nom: string
   type: string
-  adresse: string
+  arrondissement: string
+  distance_km: number | null
+  telephone: string | null
   latitude: number
   longitude: number
-  telephone: string | null
-  services: ServiceDetail[]
-  horaires: Record<string, unknown>
-  statut: string
 }
 
-export interface EtablissementStats {
-  total_recommandations: number
-  par_service: Record<string, number>
-  par_tranche_age: Record<string, number>
-  evolution_hebdomadaire: WeeklyCount[]
+export interface OrientationCard {
+  diagnostic: string
+  specialite: string
+  severite: Severite
+  etablissement: EtablissementItem | null
+  avertissement: string
 }
 
-export interface ServiceCount {
-  service: string
-  count: number
+export interface MedicamentItem {
+  etablissement: string
+  arrondissement: string
+  disponibilite: Availability
+  date_maj: string
+  latitude: number
+  longitude: number
 }
 
-export interface SymptomeDemographie {
-  symptome: string
-  tranche_age: string
-  sexe: string
-  count: number
+export type MessageKind =
+  | 'text' | 'clarify' | 'ask_age_weight'
+  | 'orientation' | 'medicaments' | 'etablissements' | 'services'
+
+export interface ChatResponse {
+  kind: MessageKind
+  intention?: Intent
+  reasoning: string[]
+  text?: string | null
+  orientation?: OrientationCard | null
+  medicaments?: MedicamentItem[] | null
+  etablissements?: EtablissementItem[] | null
+  services?: EtablissementItem[] | null
+  degraded_notice?: string | null
 }
 
-export interface AdminStats {
-  total_requetes: number
-  utilisateurs_uniques: number
-  services_plus_recommandes: ServiceCount[]
-  symptomes_par_demographie: SymptomeDemographie[]
+// A rendered message in the transcript
+export interface ChatMessage {
+  role: 'user' | 'assistant'
+  kind: MessageKind
+  content: any
+  reasoning?: string[]
+  degraded_notice?: string | null
 }

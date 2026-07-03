@@ -1,51 +1,30 @@
+import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
-import jwt
 
-from app.core.database import get_db
 from app.core.security import decode_token
 
-bearer_scheme = HTTPBearer()
+bearer = HTTPBearer(auto_error=True)
 
 
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    db: AsyncSession = Depends(get_db),
-):
-    from app.models.compte_ets import CompteEts
-
-    token = credentials.credentials
+def _payload(credentials: HTTPAuthorizationCredentials) -> dict:
     try:
-        payload = decode_token(token)
+        return decode_token(credentials.credentials)
     except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token expiré")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expirée")
     except jwt.InvalidTokenError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token invalide")
-
-    compte_id = payload.get("sub")
-    if not compte_id:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token invalide")
-
-    result = await db.execute(select(CompteEts).where(CompteEts.id == compte_id))
-    compte = result.scalar_one_or_none()
-    if not compte:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Compte introuvable")
-
-    return compte
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session invalide")
 
 
-async def get_superadmin(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-):
-    token = credentials.credentials
-    try:
-        payload = decode_token(token)
-    except jwt.PyJWTError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token invalide")
+def require_ets(credentials: HTTPAuthorizationCredentials = Depends(bearer)) -> dict:
+    p = _payload(credentials)
+    if p.get("role") != "ets":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Accès réservé aux responsables d'établissement")
+    return p
 
-    if payload.get("role") != "superadmin":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Accès réservé au SuperAdmin")
 
-    return payload
+def require_admin(credentials: HTTPAuthorizationCredentials = Depends(bearer)) -> dict:
+    p = _payload(credentials)
+    if p.get("role") != "super_admin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Accès réservé au Super Admin")
+    return p

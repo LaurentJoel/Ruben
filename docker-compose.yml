@@ -1,84 +1,60 @@
-version: "3.9"
-
-networks:
-  ruben_network:
-    driver: bridge
-
-volumes:
-  ruben_pgdata:
-
 services:
 
-  db:
-    image: pgvector/pgvector:pg16
-    container_name: ruben_db
+  postgres:
+    build:
+      context: ./db
+      dockerfile: Dockerfile
+    container_name: ruben_cloud_db
     environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ruben}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ruben_secure_2026}
       POSTGRES_DB: ${POSTGRES_DB:-ruben_db}
-      POSTGRES_USER: ${POSTGRES_USER:-ruben_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ruben_pass}
     volumes:
-      - ruben_pgdata:/var/lib/postgresql/data
-      - ./db/init:/docker-entrypoint-initdb.d:ro
+      - ruben_cloud_pgdata:/var/lib/postgresql/data
     ports:
       - "5432:5432"
     networks:
-      - ruben_network
+      - ruben_net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ruben_user} -d ${POSTGRES_DB:-ruben_db}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ruben} -d ${POSTGRES_DB:-ruben_db}"]
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 30s
+      start_period: 20s
 
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: ruben_backend
+    container_name: ruben_cloud_backend
     depends_on:
-      db:
+      postgres:
         condition: service_healthy
+    env_file: .env
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ruben_user}:${POSTGRES_PASSWORD:-ruben_pass}@db:5432/${POSTGRES_DB:-ruben_db}
-      OLLAMA_BASE_URL: http://host.docker.internal:11434
-      JWT_SECRET: ${JWT_SECRET}
-      JWT_EXPIRY_MINUTES: ${JWT_EXPIRY_MINUTES:-60}
-      MAX_LOGIN_ATTEMPTS: ${MAX_LOGIN_ATTEMPTS:-5}
-      KOBO_WEBHOOK_SECRET: ${KOBO_WEBHOOK_SECRET}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ruben}:${POSTGRES_PASSWORD:-ruben_secure_2026}@postgres:5432/${POSTGRES_DB:-ruben_db}
     ports:
       - "8000:8000"
     networks:
-      - ruben_network
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - ruben_net
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: ruben_frontend
+    container_name: ruben_cloud_frontend
+    depends_on:
+      - backend
     ports:
       - "3000:3000"
     volumes:
       - ./frontend/src:/app/src
     networks:
-      - ruben_network
+      - ruben_net
 
-  pipeline-kaggle:
-    build:
-      context: ./pipeline_kaggle
-      dockerfile: Dockerfile
-    container_name: ruben_pipeline_kaggle
-    depends_on:
-      db:
-        condition: service_healthy
-      backend:
-        condition: service_started
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ruben_user}:${POSTGRES_PASSWORD:-ruben_pass}@db:5432/${POSTGRES_DB:-ruben_db}
-      OLLAMA_BASE_URL: http://host.docker.internal:11434
-    networks:
-      - ruben_network
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    restart: on-failure
+volumes:
+  ruben_cloud_pgdata:
+
+networks:
+  ruben_net:
+    driver: bridge

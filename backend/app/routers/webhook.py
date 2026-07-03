@@ -1,66 +1,70 @@
-from __future__ import annotations
-
-import secrets
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from geoalchemy2.functions import ST_MakePoint, ST_SetSRID
 
 from app.core.database import get_db
 from app.core.security import hash_password
-from app.models.etablissement import Etablissement
-from app.models.compte_ets import CompteEts
-from app.schemas.webhook import KoboWebhookPayload
+from app.core.config import settings
+from app.schemas.models import KoboPayload
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("ruben.webhook")
 
 router = APIRouter(prefix="/webhook", tags=["webhook"])
 
 
 @router.post("/kobo")
-async def kobo_webhook(payload: KoboWebhookPayload, db: AsyncSession = Depends(get_db)):
-    point = ST_SetSRID(ST_MakePoint(payload.longitude, payload.latitude), 4326)
+async def kobo(payload: KoboPayload, db: AsyncSession = Depends(get_db)):
+    try:
+        existing = (await db.execute(
+            text("SELECT id FROM etablissements WHERE email = :e"), {"e": payload.email}
+        )).first()
 
-    result = await db.execute(select(Etablissement).where(Etablissement.email == payload.email))
-    ets = result.scalar_one_or_none()
+        point = "ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)"
+        params = {
+            "nom": payload.nom, "type": payload.type_etablissement, "email": payload.email,
+            "tel": payload.telephone, "arr": payload.arrondissement,
+            "lon": payload.longitude, "lat": payload.latitude,
+            "kobo": payload.kobo_submission_id,
+        }
 
-    if ets is None:
-        # Create new etablissement + compte
-        ets = Etablissement(
-            nom=payload.nom,
-            type=payload.type,
-            adresse=payload.adresse,
-            localisation=point,
-            telephone=payload.telephone,
-            email=payload.email,
-            horaires=payload.horaires,
-            statut="en_attente",
-        )
-        db.add(ets)
-        await db.flush()
+        if existing:
+            await db.execute(text(f"""
+                UPDATE etablissements SET
+                  nom = :nom, type_etablissement = :type, telephone = :tel,
+                  arrondissement = :arr, localisation = {point},
+                  statut_etablissement = 'en_attente', kobo_submission_id = :kobo
+                WHERE email = :email
+            """), params)
+        else:
+            params["pwd"] = hash_password(settings.ETS_DEFAULT_PASSWORD)
+            eid = (await db.execute(text(f"""
+                INSERT INTO etablissements
+                  (nom, type_etablissement, email, telephone, arrondissement, localisation,
+                   mot_de_passe_hash, statut_etablissement, kobo_submission_id)
+                VALUES
+                  (:nom, :type, :email, :tel, :arr, {point}, :pwd, 'en_attente', :kobo)
+                RETURNING id
+            """), params)).scalar()
 
-        raw_password = secrets.token_urlsafe(12)
-        compte = CompteEts(
-            etablissement_id=ets.id,
-            email=payload.email,
-            password_hash=hash_password(raw_password),
-            must_change_password=True,
-        )
-        db.add(compte)
-        log.info("Nouvel établissement créé : %s (%s)", ets.nom, ets.email)
-    else:
-        # Update existing etablissement, reset to en_attente
-        ets.nom = payload.nom
-        ets.type = payload.type
-        ets.adresse = payload.adresse
-        ets.localisation = point
-        ets.telephone = payload.telephone
-        ets.horaires = payload.horaires
-        ets.statut = "en_attente"
-        ets.validated_at = None
-        log.info("Établissement mis à jour : %s (%s)", ets.nom, ets.email)
+            if payload.type_etablissement == "hopital":
+                await db.execute(
+                    text("INSERT INTO hopitaux_details (etablissement_id, nombre_lits, service_urgences) "
+                         "VALUES (:id, :lits, :urg)"),
+                    {"id": eid, "lits": payload.nombre_lits, "urg": bool(payload.nombre_lits)},
+                )
+            elif payload.type_etablissement == "pharmacie":
+                await db.execute(
+                    text("INSERT INTO pharmacies_details (etablissement_id, garde_permanente) "
+                         "VALUES (:id, :g)"),
+                    {"id": eid, "g": bool(payload.garde_permanente)},
+                )
 
-    await db.commit()
-    return {"message": "Webhook traité avec succès"}
+        await db.commit()
+        return {"message": "Établissement enregistré. Statut : en attente de validation."}
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        log.error("Webhook Kobo échec : %s", exc)
+        raise HTTPException(400, "Payload webhook invalide ou incomplet")

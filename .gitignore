@@ -1,11 +1,10 @@
 .env
 __pycache__/
 *.pyc
-*.pyo
 .pytest_cache/
 .hypothesis/
 node_modules/
 dist/
 *.egg-info/
 .coverage
-htmlcov/
+.DS_Store

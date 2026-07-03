@@ -1,45 +1,18 @@
-import { useState, useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
-interface Coords {
-  latitude: number
-  longitude: number
-}
+export interface Coords { latitude: number; longitude: number }
 
-interface GeolocationState {
-  coords: Coords | null
-  error: string | null
-  isLoading: boolean
-}
-
-export function useGeolocation(): GeolocationState {
-  const [state, setState] = useState<GeolocationState>({
-    coords: null,
-    error: null,
-    isLoading: true,
-  })
+export function useGeolocation() {
+  const [coords, setCoords] = useState<Coords | null>(null)
 
   useEffect(() => {
-    if (!navigator.geolocation) {
-      setState({ coords: null, error: 'Géolocalisation non supportée', isLoading: false })
-      return
-    }
-
+    if (!navigator.geolocation) return
     navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setState({
-          coords: {
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-          },
-          error: null,
-          isLoading: false,
-        })
-      },
-      () => {
-        setState({ coords: null, error: 'Géolocalisation refusée', isLoading: false })
-      }
+      (pos) => setCoords({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+      () => setCoords(null),
+      { timeout: 8000 }
     )
   }, [])
 
-  return state
+  return coords
 }

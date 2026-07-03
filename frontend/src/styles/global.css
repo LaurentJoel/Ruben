@@ -1,0 +1,68 @@
+@import './tokens.css';
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body, #root { height: 100%; }
+
+body {
+  font-family: var(--font-body);
+  background: var(--paper);
+  color: var(--ink);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1, h2, h3, h4 { font-family: var(--font-display); font-weight: 700; line-height: 1.08; letter-spacing: -0.015em; }
+
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; border: none; background: none; }
+a { color: inherit; }
+
+.mono { font-family: var(--font-mono); }
+
+::selection { background: var(--amber-500); color: var(--pine-900); }
+
+:focus-visible {
+  outline: 3px solid var(--green-500);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Boutons génériques */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 12px 20px; border-radius: var(--r-pill); font-weight: 600;
+  transition: transform .12s ease, background .18s ease, box-shadow .18s ease;
+}
+.btn:active { transform: translateY(1px); }
+.btn-primary { background: var(--pine-800); color: var(--paper-raised); }
+.btn-primary:hover { background: var(--pine-700); }
+.btn-accent { background: var(--amber-500); color: var(--pine-900); }
+.btn-accent:hover { background: var(--amber-600); }
+.btn-ghost { background: transparent; color: var(--pine-800); border: 1.5px solid var(--line-strong); }
+.btn-ghost:hover { background: var(--paper-sunken); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+
+.eyebrow {
+  font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+  letter-spacing: .16em; text-transform: uppercase; color: var(--ink-faint);
+}
+
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 rgba(196, 68, 59, 0.45); }
+  70% { box-shadow: 0 0 0 14px rgba(196, 68, 59, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(196, 68, 59, 0); }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes stepper-dot {
+  0%, 100% { opacity: .35; transform: scale(.85); }
+  50% { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
