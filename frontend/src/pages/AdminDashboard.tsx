@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { admin, logout } from '../api'
 import { Logo } from '../components/ui/Logo'
@@ -92,6 +92,8 @@ export function AdminDashboard() {
           </p>
         </section>
 
+        <KnowledgeBase />
+
         {surv && surv.zones_sous_desservies.length > 0 && (
           <section className="dash-card">
             <h3 className="dash-card-title">Zones sous-desservies</h3>
@@ -120,4 +122,137 @@ function statutLabel(s: string) {
 }
 function typeLabel(t: string) {
   return { hopital: 'Hôpital', clinique: 'Clinique', pharmacie: 'Pharmacie', laboratoire: 'Laboratoire' }[t] ?? t
+}
+
+// ============ Base de connaissance (RAG) ============
+function KnowledgeBase() {
+  const [datasets, setDatasets] = useState<any[]>([])
+  const [version, setVersion] = useState<any>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  const load = () => {
+    admin.datasets().then(setDatasets).catch(() => {})
+    admin.knowledgeVersion().then(setVersion).catch(() => {})
+  }
+  useEffect(load, [])
+
+  // Rafraîchit tant qu'un dataset est en cours de traitement.
+  const processing = datasets.some((d) => d.statut === 'en_traitement')
+  useEffect(() => {
+    if (!processing) return
+    const t = setInterval(load, 4000)
+    return () => clearInterval(t)
+  }, [processing])
+
+  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setError(null)
+    setBusy(true)
+    try {
+      await admin.uploadDataset(file)
+      load()
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || "Échec de l'envoi du fichier")
+    } finally {
+      setBusy(false)
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  const validate = async (id: string) => {
+    setError(null)
+    try {
+      await admin.validateDataset(id)
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || 'Échec de la publication')
+    }
+    load()
+  }
+  const reject = async (id: string) => {
+    if (!window.confirm('Rejeter ce dataset ? Les données en attente seront supprimées.')) return
+    setError(null)
+    await admin.rejectDataset(id).catch(() => {})
+    load()
+  }
+
+  return (
+    <section className="dash-card dash-rag">
+      <div className="dash-card-head">
+        <h3 className="dash-card-title">Base de connaissance (RAG)</h3>
+        {version && (
+          <span className="dash-rag-version">
+            {version.version_id ? 'Version en production' : 'Corpus par défaut'} ·{' '}
+            <b>{version.documents}</b> documents
+          </span>
+        )}
+      </div>
+
+      <label className={`dash-upload ${busy ? 'is-busy' : ''}`}>
+        <input ref={fileRef} type="file" accept=".jsonl" onChange={onFile} disabled={busy} hidden />
+        <span className="dash-upload-icon">↑</span>
+        <span className="dash-upload-text">
+          {busy ? 'Envoi en cours…' : 'Déposer un dataset .jsonl'}
+        </span>
+        <span className="dash-upload-hint">
+          Une ligne JSON par entrée : {'{'} "contenu": "…", "metadata": {'{'} "diagnostic", "specialite", "severite" {'}'} {'}'}
+        </span>
+      </label>
+
+      {error && <p className="dash-rag-error">{error}</p>}
+
+      {datasets.length === 0 ? (
+        <p className="dash-empty">Aucun dataset importé pour l'instant.</p>
+      ) : (
+        <table className="dash-table">
+          <thead><tr><th>Fichier</th><th>Qualité</th><th>Statut</th><th></th></tr></thead>
+          <tbody>
+            {datasets.map((d) => (
+              <tr key={d.id}>
+                <td>{d.nom_fichier}<span className="dash-muted"> · {d.langue}</span></td>
+                <td className="dash-muted">{qualiteResume(d.rapport_qualite)}</td>
+                <td><span className={`dash-status ${datasetStatusClass(d)}`}>{datasetLabel(d)}</span></td>
+                <td>
+                  {d.statut === 'en_attente_validation' && !d.version_statut && (
+                    <span className="dash-rag-actions">
+                      <button className="dash-validate" onClick={() => validate(d.id)}>Valider</button>
+                      <button className="dash-refuse" onClick={() => reject(d.id)}>Rejeter</button>
+                    </span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p className="dash-card-note">
+        Un dataset validé devient la nouvelle version de production ; l'ancienne est archivée. La recherche du RAG bascule immédiatement.
+      </p>
+    </section>
+  )
+}
+
+function qualiteResume(r: any) {
+  if (!r) return '—'
+  if (r.message && !r.valides) return r.message
+  return `${r.valides ?? 0} valides · ${r.rejetes ?? 0} rejetés`
+}
+function datasetLabel(d: any) {
+  if (d.version_statut === 'production') return 'En production'
+  if (d.version_statut === 'archive') return 'Archivé'
+  return {
+    en_traitement: 'Traitement…',
+    en_attente_validation: 'À valider',
+    rejete: 'Rejeté',
+    erreur_parsing: 'Erreur fichier',
+    erreur_embedding: 'Erreur embedding',
+  }[d.statut as string] ?? d.statut
+}
+function datasetStatusClass(d: any) {
+  if (d.version_statut === 'production') return 'dash-status-valide'
+  if (d.statut === 'en_attente_validation') return 'dash-status-en_attente'
+  if (d.statut.startsWith('erreur') || d.statut === 'rejete') return 'dash-status-refuse'
+  return 'dash-status-en_attente'
 }

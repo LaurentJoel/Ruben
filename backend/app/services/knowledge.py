@@ -84,27 +84,50 @@ SEED_CORPUS = [
 ]
 
 
+async def production_version_id(db: AsyncSession) -> str | None:
+    """id de la version de connaissance actuellement en production, ou None."""
+    return (await db.execute(text(
+        "SELECT id FROM versions_base_connaissance "
+        "WHERE statut = 'production' ORDER BY created_at DESC LIMIT 1"
+    ))).scalar()
+
+
 async def ensure_seed_knowledge(db: AsyncSession, embedder: Embedder) -> None:
     count = (await db.execute(text("SELECT COUNT(*) FROM medical_knowledge"))).scalar() or 0
     if count > 0:
         return
     log.info("Amorçage de la base de connaissance médicale (%d documents)…", len(SEED_CORPUS))
+    # Le corpus d'amorçage devient la version de production initiale : il y a ainsi
+    # toujours exactement une version en production, et rag_search s'y limite.
+    version_id = (await db.execute(text(
+        "INSERT INTO versions_base_connaissance (langue, statut, rapport_qualite) "
+        "VALUES ('fr', 'production', :r::jsonb) RETURNING id"),
+        {"r": json.dumps({"source": "seed", "documents": len(SEED_CORPUS)})},
+    )).scalar()
     for doc in SEED_CORPUS:
         emb = await embedder.embed(doc["contenu"])
         vec = "[" + ",".join(str(x) for x in emb) + "]"
         await db.execute(
-            text("INSERT INTO medical_knowledge (contenu, embedding, metadata) "
-                 "VALUES (:c, :e::vector, :m::jsonb)"),
-            {"c": doc["contenu"], "e": vec, "m": json.dumps(doc["metadata"])},
+            text("INSERT INTO medical_knowledge (contenu, embedding, metadata, version_id) "
+                 "VALUES (:c, :e::vector, :m::jsonb, :v)"),
+            {"c": doc["contenu"], "e": vec, "m": json.dumps(doc["metadata"]), "v": version_id},
         )
     await db.commit()
 
 
 async def rag_search(embedding: list[float], db: AsyncSession, limit: int = 5) -> list[dict]:
     vec = "[" + ",".join(str(x) for x in embedding) + "]"
-    rows = (await db.execute(
-        text("SELECT contenu, metadata, 1 - (embedding <=> :e::vector) AS score "
-             "FROM medical_knowledge ORDER BY embedding <=> :e::vector LIMIT :k"),
-        {"e": vec, "k": limit},
-    )).fetchall()
+    version_id = await production_version_id(db)
+    if version_id is not None:
+        # Restreint la recherche à la version en production.
+        sql = ("SELECT contenu, metadata, 1 - (embedding <=> :e::vector) AS score "
+               "FROM medical_knowledge WHERE version_id = :v "
+               "ORDER BY embedding <=> :e::vector LIMIT :k")
+        params = {"e": vec, "k": limit, "v": version_id}
+    else:
+        # Repli : aucune version en production (ex. données héritées à version_id NULL).
+        sql = ("SELECT contenu, metadata, 1 - (embedding <=> :e::vector) AS score "
+               "FROM medical_knowledge ORDER BY embedding <=> :e::vector LIMIT :k")
+        params = {"e": vec, "k": limit}
+    rows = (await db.execute(text(sql), params)).fetchall()
     return [{"contenu": r.contenu, "metadata": r.metadata or {}, "score": float(r.score)} for r in rows]

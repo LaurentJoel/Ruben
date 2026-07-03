@@ -29,5 +29,8 @@ class Settings(BaseSettings):
     ETS_DEFAULT_PASSWORD: str = "ruben2025"
     EPIDEMIC_ALERT_THRESHOLD: int = 25
 
+    # Upload de dataset RAG (admin) — plafond de taille, 10 Mo par défaut
+    MAX_DATASET_BYTES: int = 10 * 1024 * 1024
+
 
 settings = Settings()

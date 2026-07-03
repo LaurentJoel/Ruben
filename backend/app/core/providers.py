@@ -19,6 +19,7 @@ from app.services.ports import (
 from app.repositories.chat_repo import ChatRepository
 from app.repositories.geo_repo import GeoRepository
 from app.repositories.knowledge_repo import KnowledgeRepository
+from app.repositories.dataset_repo import DatasetRepository
 from app.services.chat_service import ChatService
 
 
@@ -57,6 +58,10 @@ def get_knowledge_repo(
     embedder: Embedder = Depends(get_embedder),
 ) -> KnowledgeRepository:
     return KnowledgeRepository(db, embedder)
+
+
+def get_dataset_repo(db: AsyncSession = Depends(get_db)) -> DatasetRepository:
+    return DatasetRepository(db)
 
 
 # ----- Service applicatif -----

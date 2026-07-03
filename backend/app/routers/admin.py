@@ -2,14 +2,100 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Body, Depends
+import logging
+
+from fastapi import (
+    APIRouter, Body, Depends, BackgroundTasks, UploadFile, File, Form, HTTPException,
+)
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
+from app.core.config import settings
+from app.core.database import get_db, AsyncSessionLocal
 from app.core.dependencies import require_admin
+from app.core.providers import get_dataset_repo
+from app.repositories.dataset_repo import DatasetRepository
+from app.services import dataset_ingestion
+from app.services.cloud_clients import embedding_client
+
+log = logging.getLogger("ruben.admin")
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+
+# ============================================================
+# Base de connaissance (RAG) — alimentation par dataset
+# ============================================================
+async def _process_dataset(dataset_id: str, raw: bytes) -> None:
+    """Tâche de fond : parse + vectorise le dataset vers le staging.
+
+    Ouvre sa propre session : la session de la requête est déjà fermée quand la
+    tâche de fond s'exécute.
+    """
+    try:
+        async with AsyncSessionLocal() as db:
+            await dataset_ingestion.ingest(dataset_id, raw, DatasetRepository(db), embedding_client)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("Échec du traitement du dataset %s", dataset_id)
+        try:
+            async with AsyncSessionLocal() as db:
+                await DatasetRepository(db).set_statut(
+                    dataset_id, "erreur_embedding", {"message": f"Erreur interne : {exc}"})
+        except Exception:  # noqa: BLE001
+            pass
+
+
+@router.post("/datasets")
+async def upload_dataset(
+    background: BackgroundTasks,
+    file: UploadFile = File(...),
+    langue: str = Form("fr"),
+    admin=Depends(require_admin),
+    repo: DatasetRepository = Depends(get_dataset_repo),
+):
+    if not file.filename or not file.filename.lower().endswith(".jsonl"):
+        raise HTTPException(400, "Format attendu : un fichier .jsonl")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "Fichier vide")
+    if len(raw) > settings.MAX_DATASET_BYTES:
+        limite = settings.MAX_DATASET_BYTES // (1024 * 1024)
+        raise HTTPException(413, f"Fichier trop volumineux (max {limite} Mo)")
+    dataset_id = await repo.create_dataset(file.filename, langue, admin.get("sub"))
+    background.add_task(_process_dataset, dataset_id, raw)
+    return {"id": dataset_id, "statut": "en_traitement"}
+
+
+@router.get("/datasets")
+async def list_datasets(_admin=Depends(require_admin),
+                        repo: DatasetRepository = Depends(get_dataset_repo)):
+    return await repo.list_datasets()
+
+
+@router.post("/datasets/{dataset_id}/valider")
+async def valider_dataset(dataset_id: str, _admin=Depends(require_admin),
+                          repo: DatasetRepository = Depends(get_dataset_repo)):
+    try:
+        result = await repo.promote_dataset(dataset_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+    return {"message": "Version publiée en production", **result}
+
+
+@router.post("/datasets/{dataset_id}/rejeter")
+async def rejeter_dataset(dataset_id: str, _admin=Depends(require_admin),
+                          repo: DatasetRepository = Depends(get_dataset_repo)):
+    if await repo.get_dataset(dataset_id) is None:
+        raise HTTPException(404, "Dataset introuvable")
+    await repo.clear_staging(dataset_id)
+    await repo.set_statut(dataset_id, "rejete")
+    return {"message": "Dataset rejeté", "statut": "rejete"}
+
+
+@router.get("/knowledge/version")
+async def knowledge_version(_admin=Depends(require_admin),
+                            repo: DatasetRepository = Depends(get_dataset_repo)):
+    return await repo.production_version()
 
 
 @router.get("/overview")

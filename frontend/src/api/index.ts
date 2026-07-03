@@ -71,4 +71,16 @@ export const admin = {
   etablissements: (statut?: string) => client.get('/admin/etablissements', { params: { statut } }).then((r) => r.data),
   refuse: (id: string, motif: string) => client.post(`/admin/etablissements/${id}/refuse`, { motif }).then((r) => r.data),
   surveillance: () => client.get('/admin/surveillance').then((r) => r.data),
+
+  // Base de connaissance (RAG)
+  datasets: () => client.get('/admin/datasets').then((r) => r.data),
+  uploadDataset: (file: File, langue = 'fr') => {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('langue', langue)
+    return client.post('/admin/datasets', form).then((r) => r.data)
+  },
+  validateDataset: (id: string) => client.post(`/admin/datasets/${id}/valider`).then((r) => r.data),
+  rejectDataset: (id: string) => client.post(`/admin/datasets/${id}/rejeter`).then((r) => r.data),
+  knowledgeVersion: () => client.get('/admin/knowledge/version').then((r) => r.data),
 }
